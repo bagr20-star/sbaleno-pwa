@@ -1,17 +1,12 @@
 (() => {
   'use strict';
   const STORE = 'sbaleno-pwa-data-v1';
-  const groups = {
-    'Doklady a peníze': ['Občanský průkaz nebo pas', 'Platební karta a hotovost', 'Cestovní pojištění', 'Letenky a potvrzení rezervací'],
-    'Oblečení': ['Spodní prádlo', 'Ponožky', 'Trička', 'Kalhoty nebo šortky', 'Mikina nebo svetr', 'Oblečení na spaní', 'Plavky'],
-    'Hygiena': ['Zubní kartáček a pasta', 'Šampon a sprchový gel', 'Deodorant', 'Opalovací krém'],
-    'Elektronika': ['Mobilní telefon', 'Nabíječka', 'Sluchátka'],
-    'Na cestu': ['Láhev na vodu', 'Sluneční brýle', 'Léky', 'Klíče od domu']
-  };
   const glyph = { 'Letadlo': '✈', 'Auto': '⌁', 'Vlak': '▰', 'Autobus': '▰' };
   let state = readState();
   let currentView = 'home';
   let pendingStay = null;
+  let editingTrip = null;
+  let formStay = null;
   let toastTimer;
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -25,7 +20,7 @@
       const saved = JSON.parse(localStorage.getItem(STORE));
       if (saved && Array.isArray(saved.trips) && Array.isArray(saved.reservations)) return saved;
     } catch (_) { /* Start with an empty local plan. */ }
-    return { trips: [], reservations: [] };
+    return { trips: [], reservations: [], dismissedBookings: [] };
   }
   function save() {
     try { localStorage.setItem(STORE, JSON.stringify(state)); }
@@ -34,20 +29,26 @@
   function esc(value = '') {
     return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
   }
+  function calendarDate(year, month, day) {
+    const date = new Date(year, month, day);
+    return date.getFullYear() === year && date.getMonth() === month && date.getDate() === day
+      ? date : null;
+  }
+
   function parseDate(value) {
     if (!value) return null;
     const iso = value.match(/\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b/);
-    if (iso) return new Date(+iso[1], +iso[2] - 1, +iso[3]);
-    const cz = value.match(/\b(\d{1,2})\.?\s*(\d{1,2})\.?\s*(20\d{2})\b/);
-    if (cz) return new Date(+cz[3], +cz[2] - 1, +cz[1]);
-    const months = { january:0,february:1,march:2,april:3,may:4,june:5,july:6,august:7,september:8,october:9,november:10,december:11,leden:0,únor:1,unor:1,březen:2,brezen:2,duben:3,květen:4,kveten:4,červen:5,cerven:5,červenec:6,cervenec:6,srpen:7,září:8,zari:8,říjen:9,rijen:9,listopad:10,prosinec:11 };
+    if (iso) return calendarDate(+iso[1], +iso[2] - 1, +iso[3]);
+    const cz = value.match(/\b(\d{1,2})\.\s*(\d{1,2})\.\s*(20\d{2})\b/);
+    if (cz) return calendarDate(+cz[3], +cz[2] - 1, +cz[1]);
+    const months = { january:0,february:1,march:2,april:3,may:4,june:5,july:6,august:7,september:8,october:9,november:10,december:11,leden:0,únor:1,unor:1,březen:2,brezen:2,duben:3,květen:4,kveten:4,červen:5,cerven:5,červenec:6,cervenec:6,srpen:7,září:8,zari:8,říjen:9,rijen:9,listopad:10,prosinec:11,ledna:0,února:1,března:2,dubna:3,května:4,června:5,července:6,srpna:7,října:9,listopadu:10,prosince:11 };
     const named = value.toLocaleLowerCase('cs').match(/\b(\d{1,2})\.?\s*([a-zá-ž]+)\.?\s*(20\d{2})\b|\b([a-zá-ž]+)\s+(\d{1,2}),?\s*(20\d{2})\b/i);
     if (named) {
       const day = +(named[1] || named[5]);
       const monthName = named[2] || named[4];
       const year = +(named[3] || named[6]);
       const month = months[monthName];
-      if (month !== undefined) return new Date(year, month, day);
+      if (month !== undefined) return calendarDate(year, month, day);
     }
     return null;
   }
@@ -66,7 +67,10 @@
     return Math.max(1, Math.round((new Date(`${end}T12:00:00`) - new Date(`${start}T12:00:00`)) / 86400000) + 1);
   }
   function remaining(trip) {
-    const n = Math.ceil((new Date(`${trip.start}T12:00:00`) - new Date().setHours(12, 0, 0, 0)) / 86400000);
+    const n = Math.round((new Date(`${trip.start}T12:00:00`) - new Date().setHours(12, 0, 0, 0)) / 86400000);
+    const today = dateISO(new Date());
+    if (trip.end < today) return 'Dokončená cesta';
+    if (n < 0 && trip.end === today) return 'Dnes se vracíte';
     if (n < 0) return 'Probíhající cesta';
     if (n === 0) return 'Odjíždíte dnes';
     if (n === 1) return 'Odjíždíte zítra';
@@ -118,7 +122,7 @@
           <article class="mini-card"><div class="mini-card-head"><span class="mini-icon lav">◷</span></div><h3>Vaše data zůstávají u vás</h3><p>Cesty a seznamy se ukládají jen v tomto prohlížeči. Aplikace funguje i bez připojení.</p></article>
         </div>
       </div>
-      ${trip ? `<div class="section-heading"><h2>Co ještě přibalit?</h2><button class="text-link" data-action="open-trip" data-id="${trip.id}">Otevřít seznam →</button></div><div class="trip-card"><div class="trip-kicker"><span class="dot"></span> BALICÍ SEZNAM</div><div class="checklist-preview">${(trip.items || []).filter(item => !item.done).slice(0, 4).map(item => `<div class="check-row"><input type="checkbox" data-item="${item.id}" aria-label="Označit ${esc(item.name)} jako sbaleno"><label>${esc(item.name)}</label></div>`).join('') || '<p class="muted">Všechno máte sbaleno. Výborně!</p>'}</div></div>` : ''}`;
+      ${trip ? `<div class="section-heading"><h2>Co ještě přibalit?</h2><button class="text-link" data-action="open-trip" data-id="${trip.id}">Otevřít seznam →</button></div><div class="trip-card"><div class="trip-kicker"><span class="dot"></span> BALICÍ SEZNAM</div><div class="checklist-preview">${(trip.items || []).filter(item => !item.done).slice(0, 4).map(item => `<div class="check-row"><input type="checkbox" id="item-${item.id}" data-item="${item.id}" aria-label="Označit ${esc(item.name)} jako sbaleno"><label for="item-${item.id}">${esc(item.name)}${item.quantity > 1 ? ` · ${item.quantity}×` : ""}${item.action && !item.done ? ` · ${esc(item.action)}` : ""}</label></div>`).join('') || '<p class="muted">Všechno máte sbaleno. Výborně!</p>'}</div></div>` : ''}`;
   }
   function tripCard(trip) {
     const pct = progress(trip);
@@ -136,45 +140,257 @@
     if (!trip) { navTo('trips'); return; }
     const items = trip.items || [];
     const categories = [...new Set(items.map(item => item.category || 'Na cestu'))];
-    main.innerHTML = `<div class="detail-top"><button class="back-button" data-view="trips" aria-label="Zpět na cesty">←</button><span class="eyebrow">VAŠE CESTA</span></div><section class="detail-hero"><span class="eyebrow">${remaining(trip).toUpperCase()}</span><h1>${esc(trip.name)}</h1><p>${esc(trip.destination)} · ${dateRange(trip.start, trip.end)}</p><div class="detail-stats"><div class="detail-stat"><strong>${dayCount(trip.start, trip.end)} dní</strong><small>Délka cesty</small></div><div class="detail-stat"><strong>${trip.people || 1}</strong><small>Cestující</small></div><div class="detail-stat"><strong>${progress(trip)} %</strong><small>Sbaleno</small></div></div></section><section class="checklist"><div class="checklist-head"><h2>Balicí seznam</h2><span>${items.filter(item => item.done).length} z ${items.length} hotovo</span></div>${categories.map(category => `<div class="category-label">${esc(category)}</div>${items.filter(item => item.category === category).map(item => `<div class="check-row ${item.done ? 'done' : ''}"><input type="checkbox" data-item="${item.id}" ${item.done ? 'checked' : ''} aria-label="${item.done ? 'Odebrat sbalení' : 'Označit jako sbaleno'}"><label>${esc(item.name)}</label><button class="more-button" data-action="delete-item" data-id="${item.id}" aria-label="Odebrat položku">×</button></div>`).join('')}`).join('')}<form class="add-item-row" id="addItemForm"><input name="item" placeholder="Přidat vlastní položku…" aria-label="Nová položka seznamu" required><button class="button" type="submit">＋ Přidat</button></form></section>`;
+    main.innerHTML = `<div class="detail-top"><button class="back-button" data-view="trips" aria-label="Zpět na cesty">←</button><span class="eyebrow">VAŠE CESTA</span><button class="button" data-action="edit-trip" data-id="${trip.id}">Upravit cestu</button></div><section class="detail-hero"><span class="eyebrow">${remaining(trip).toUpperCase()}</span><h1>${esc(trip.name)}</h1><p>${esc(trip.destination)} · ${dateRange(trip.start, trip.end)}</p>${trip.hotel || trip.address ? `<p>${[trip.hotel, trip.address].filter(Boolean).map(esc).join(" · ")}</p>` : ""}<div class="detail-stats"><div class="detail-stat"><strong>${dayCount(trip.start, trip.end)} dní</strong><small>Délka cesty</small></div><div class="detail-stat"><strong>${trip.people || 1}</strong><small>Cestující</small></div><div class="detail-stat"><strong>${progress(trip)} %</strong><small>Sbaleno</small></div></div></section><section class="checklist"><div class="checklist-head"><h2>Balicí seznam</h2><span>${items.filter(item => item.done).length} z ${items.length} hotovo</span></div>${categories.map(category => `<div class="category-label">${esc(category)}</div>${items.filter(item => item.category === category).map(item => `<div class="check-row ${item.done ? 'done' : ''}"><input type="checkbox" id="item-${item.id}" data-item="${item.id}" ${item.done ? 'checked' : ''} aria-label="${item.done ? 'Odebrat sbalení' : 'Označit jako sbaleno'}"><label for="item-${item.id}">${esc(item.name)}${item.quantity > 1 ? ` · ${item.quantity}×` : ""}${item.action && !item.done ? ` · ${esc(item.action)}` : ""}</label><button class="more-button" data-action="delete-item" data-id="${item.id}" aria-label="Odebrat položku">×</button></div>`).join('')}`).join('')}<form class="add-item-row" id="addItemForm"><input name="item" placeholder="Přidat vlastní položku…" aria-label="Nová položka seznamu" required><button class="button" type="submit">＋ Přidat</button></form></section>`;
   }
-  function starterItems(days, type) {
-    const list = [];
-    for (const [category, names] of Object.entries(groups)) for (const name of names) list.push({ id: newId(), name, category, done: false });
-    if (days >= 7) list.push({ id: newId(), name: 'Dostatek oblečení na převlečení', category: 'Oblečení', done: false });
-    if (type === 'Turistika') list.push({ id: newId(), name: 'Pevná turistická obuv', category: 'Sport', done: false }, { id: newId(), name: 'Pláštěnka', category: 'Sport', done: false });
-    if (type === 'Lyžování') list.push({ id: newId(), name: 'Lyžařské oblečení', category: 'Sport', done: false }, { id: newId(), name: 'Rukavice a brýle', category: 'Sport', done: false });
-    if (type === 'Pobyt u moře') list.push({ id: newId(), name: 'Plážová osuška', category: 'Oblečení', done: false }, { id: newId(), name: 'Plážová taška', category: 'Oblečení', done: false });
-    return list;
+  // Rules follow the packing generator in Sbaleno for iPhone 4.1.1.
+  function starterItems(days, { type, transport, baggage, adults, children }) {
+    function item(name, category, quantity = 1, action = '') {
+      return { id: newId(), name, category, quantity, action, done: false };
+    }
+
+    function transportItems() {
+      switch (transport) {
+        case "Letadlo":
+          return [
+            item("Letenky / boarding pass", "Doklady a peníze", 1),
+            item("Online check-in", "Úkoly před odjezdem", 1),
+            item("Sluchátka", "Na cestu", 1),
+            item("Prázdná láhev na vodu", "Na cestu", 1),
+            item("Tekutiny do uzavíratelného sáčku", "Na cestu", 1),
+            ...(baggage === "Odbavený kufr" ? [item("Označení odbaveného kufru", "Na cestu")] : [])
+          ];
+        case "Auto":
+          return [
+            item("Řidičský průkaz", "Doklady a peníze", 1),
+            item("Doklady a pojištění vozidla", "Doklady a peníze", 1),
+            item("Nabíjecí kabel do auta", "Elektronika", 1),
+            item("Dálniční známky a mýtné", "Úkoly před odjezdem", 1),
+            item("Zkontrolovat tlak v pneumatikách", "Úkoly před odjezdem", 1)
+          ];
+        case "Vlak":
+        case "Autobus":
+          return [
+            item("Jízdenky", "Doklady a peníze", 1),
+            item("Sluchátka", "Na cestu", 1),
+            item("Pití a svačina", "Na cestu", 1)
+          ];
+        default:
+          return [];
+      }
+    }
+
+    function tripTypeItems() {
+      switch (type) {
+        case "Služební cesta":
+          return [
+            item("Notebook", "Práce", 1),
+            item("Nabíječka notebooku", "Práce", 1, 'Nabít'),
+            item("USB-C / HDMI adaptér", "Práce", 1),
+            item("Prezentace uložená offline", "Práce", 1),
+            item("Záložní kopie prezentace", "Práce", 1),
+            item("Pracovní telefon", "Práce", 1),
+            item("Společenská košile", "Oblečení", Math.max(1, Math.min(days, 4))),
+            item("Společenské boty", "Obuv", 1),
+            item("Potvrzení registrace / pozvánka", "Doklady a peníze", 1)
+          ];
+        case "Pobyt u moře":
+          return [
+            item("Plavky", "Oblečení", 2),
+            item("Opalovací krém", "Léky a zdraví", 1),
+            item("Pokrývka hlavy", "Oblečení", 1),
+            item("Plážová obuv", "Obuv", 1),
+            item("Plážová taška", "Na cestu", 1),
+            item("Vybavení na šnorchlování", "Sport a aktivity", 1)
+          ];
+        case "Lyžování":
+          return [
+            item("Lyžařská bunda a kalhoty", "Sport a aktivity", 1),
+            item("Funkční prádlo", "Oblečení", Math.max(2, Math.ceil(days / 2))),
+            item("Lyžařské ponožky", "Oblečení", Math.max(2, days)),
+            item("Helma", "Sport a aktivity", 1),
+            item("Lyžařské brýle", "Sport a aktivity", 1),
+            item("Rukavice", "Sport a aktivity", 2),
+            item("Skipasy / potvrzení rezervace", "Doklady a peníze", 1),
+            item("Krém proti slunci a mrazu", "Léky a zdraví", 1)
+          ];
+        case "Turistika":
+          return [
+            item("Turistické boty", "Obuv", 1),
+            item("Nepromokavá bunda", "Oblečení", 1),
+            item("Batoh", "Sport a aktivity", 1),
+            item("Láhev na vodu", "Sport a aktivity", 1),
+            item("Čelovka", "Elektronika", 1, 'Nabít'),
+            item("Offline turistické mapy", "Úkoly před odjezdem", 1)
+          ];
+        case "Wellness":
+          return [
+            item("Plavky", "Oblečení", 1),
+            item("Župan", "Oblečení", 1),
+            item("Pantofle", "Obuv", 1),
+            item("Oblečení na večeři", "Oblečení", 1)
+          ];
+        case "Poznávací víkend":
+          return [
+            item("Malý denní batoh", "Na cestu", 1),
+            item("Pohodlné boty na celý den", "Obuv", 1),
+            item("Rezervace vstupenek", "Doklady a peníze", 1),
+            item("Offline mapa města", "Úkoly před odjezdem", 1)
+          ];
+        case "Dovolená":
+          return [
+            item("Fotoaparát / GoPro", "Elektronika", 1, 'Nabít'),
+            item("Nabíječka fotoaparátu", "Elektronika", 1),
+            item("Kniha nebo čtečka", "Na cestu", 1)
+          ];
+        default:
+          return [];
+      }
+    }
+
+    const items = [
+      item("Občanský průkaz / pas", "Doklady a peníze", adults + children),
+      item("Platební karta a hotovost", "Doklady a peníze", 1),
+      item("Kartičky zdravotní pojišťovny", "Doklady a peníze", adults + children),
+      item("Cestovní pojištění", "Doklady a peníze", 1),
+      item("Spodní prádlo", "Oblečení", days + 1),
+      item("Ponožky", "Oblečení", days + 1),
+      item("Trička / vršky", "Oblečení", Math.min(days + 1, 7)),
+      item("Kalhoty / kraťasy", "Oblečení", Math.max(2, Math.ceil(days / 3))),
+      item("Oblečení na spaní", "Oblečení", 1),
+      item("Mikina nebo lehká bunda", "Oblečení", 1),
+      item("Pohodlné boty", "Obuv", 1),
+      item("Kartáček a pasta", "Hygiena", 1),
+      item("Deodorant", "Hygiena", 1),
+      item("Kosmetika", "Hygiena", 1),
+      item("Pravidelné léky", "Léky a zdraví", 1),
+      item("Malá cestovní lékárnička", "Léky a zdraví", 1),
+      item("Telefon", "Elektronika", 1),
+      item("Nabíječka telefonu", "Elektronika", 1, 'Nabít'),
+      item("Powerbanka", "Elektronika", 1, 'Nabít'),
+      item("Sluneční brýle", "Na cestu", 1),
+      item("Klíče od domu", "Na cestu", 1),
+      item("Vynést odpadky", "Úkoly před odjezdem", 1),
+      item("Zkontrolovat okna a dveře", "Úkoly před odjezdem", 1),
+      item("Stáhnout mapy a doklady offline", "Úkoly před odjezdem", 1),
+      ...transportItems(),
+      ...tripTypeItems()
+    ];
+    if (children > 0) {
+      items.push(
+        item("Dětské doklady", "Děti", children),
+        item("Dětské léky", "Děti", 1),
+        item("Oblíbená hračka", "Děti", children),
+        item("Sluchátka pro děti", "Děti", children, 'Nabít'),
+        item("Zábava na cestu", "Děti", 1),
+        item("Náhradní oblečení po ruce", "Děti", children),
+        item("Dětské láhve na pití", "Děti", children)
+      );
+    }
+    const seen = new Set();
+    return items.filter(({ name, category }) => {
+      const key = category + '|' + name.toLocaleLowerCase('cs-CZ');
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   }
   function newId() { return (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`); }
   function showToast(message) {
     const toast = $('#toast'); toast.textContent = message; toast.classList.add('show'); clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
   }
-  function openTripForm() {
+  function openTripForm({ trip = null, stay = null } = {}) {
+    editingTrip = trip;
+    formStay = stay;
     const form = $('#tripForm');
-    const start = new Date(); start.setDate(start.getDate() + 14);
-    const end = new Date(start); end.setDate(end.getDate() + 6);
-    form.elements.start.value = dateISO(start); form.elements.end.value = dateISO(end);
+    form.reset();
+    $('.muted', form).textContent = trip
+      ? 'Rozpracovaný balicí seznam se při úpravě cesty zachová.'
+      : 'Balicí seznam se při založení přizpůsobí údajům o cestě.';
+    $('h2', form).textContent = trip ? 'Upravit cestu' : 'Kam se chystáte?';
+    $('button[type="submit"]', form).textContent = trip ? 'Uložit změny' : 'Vytvořit cestu →';
+    const start = new Date();
+    start.setDate(start.getDate() + 14);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 6);
+    const fields = form.elements;
+    fields.start.value = trip?.start || stay?.start || dateISO(start);
+    fields.end.value = trip?.end || stay?.end || dateISO(end);
+    fields.end.min = fields.start.value;
+    fields.name.value = trip?.name || stay?.hotel || '';
+    fields.destination.value = trip?.destination || stay?.city || stay?.hotel || stay?.address || '';
+    fields.type.value = trip?.type || 'Dovolená';
+    fields.transport.value = trip?.transport || (stay ? 'Auto' : 'Letadlo');
+    fields.baggage.value = trip?.baggage || 'Odbavený kufr';
+    const adultCount = trip?.adults || trip?.people || 1;
+    fields.adults.max = Math.max(10, adultCount);
+    fields.adults.value = adultCount;
+    fields.children.value = trip?.children || 0;
+    fields.address.value = trip?.address || stay?.address || '';
     tripDialog.showModal();
   }
-  function createTrip(form) {
+
+  function writeTrip(form) {
     const values = new FormData(form);
-    const start = values.get('start'), end = values.get('end');
-    if (!start || !end || end < start) { showToast('Datum návratu musí být stejné nebo pozdější než odjezd.'); return; }
-    const destination = String(values.get('destination')).trim();
-    const type = String(values.get('type'));
-    const trip = { id: newId(), name: String(values.get('name')).trim() || `Cesta do ${destination}`, destination, type, start, end, transport: String(values.get('transport')), people: Number(values.get('people')) || 1, items: starterItems(dayCount(start, end), type), created: Date.now() };
-    state.trips.push(trip); save(); tripDialog.close(); render(); showToast('Cesta je připravená. Přidejte ji do svého balicího plánu.');
+    const start = values.get('start');
+    const end = values.get('end');
+    const destination = values.get('destination').trim();
+    if (!destination || !start || !end || end < start) {
+      showToast('Zadejte destinaci a platný termín cesty.');
+      return;
+    }
+    const adults = Number(values.get('adults'));
+    const children = Number(values.get('children'));
+    const details = {
+      name: values.get('name').trim() || `Cesta do ${destination}`,
+      destination, start, end, adults, children, people: adults + children,
+      type: values.get('type'), transport: values.get('transport'), baggage: values.get('baggage'),
+      address: values.get('address').trim()
+    };
+    if (editingTrip) {
+      Object.assign(editingTrip, details);
+      save();
+      tripDialog.close();
+      render();
+      showToast('Změny uloženy. Stávající balicí seznam zůstal zachován.');
+      return;
+    }
+    addTrip(details, formStay);
   }
+
+  function addTrip(details, stay) {
+    const trip = {
+      ...details, id: newId(), created: Date.now(),
+      items: starterItems(dayCount(details.start, details.end), details)
+    };
+    if (stay) {
+      trip.hotel = stay.hotel;
+      trip.bookingSignature = bookingSignature(stay);
+      state.reservations = state.reservations.filter(item => item.id !== stay.id);
+    }
+    state.trips.push(trip);
+    save();
+    if (tripDialog.open) tripDialog.close();
+    if (confirmDialog.open) confirmDialog.close();
+    pendingStay = null;
+    navTo(`trip-${trip.id}`);
+    showToast('Cesta vytvořena. Balicí seznam je připravený.');
+  }
+
   function findField(text, labels) {
     for (const label of labels) {
-      const match = text.match(new RegExp(`(?:^|\\n)\\s*(?:${label})\\s*[:–-]?\\s*([^\\n]{1,160})`, 'im'));
+      const match = text.match(new RegExp(
+        `^[ \\t]*(?:${label})(?:[ \\t]*[:–-][ \\t]*(?:\\r?\\n[ \\t]*)?|[ \\t]*\\r?\\n[ \\t]*|[ \\t]+)([^\\r\\n]{1,160})`, 'im'
+      ));
       if (match) return match[1].trim();
     }
     return '';
   }
+  function bookingSignature({ hotel, city, address, start, end }) {
+    return JSON.stringify([hotel, city, address, start, end]
+      .map(value => (value || '').toLocaleLowerCase('cs-CZ')));
+  }
+
   function parseStay(text) {
     if (/\b(cancelled|canceled|cancellation confirmation|zrušen[ao]|storno rezervace|potvrzení zrušení)\b/i.test(text)) return null;
     const inLabel = '(?:check[ -]?in(?: date)?|příjezd|datum příjezdu|arrival(?: date)?)';
@@ -183,14 +399,18 @@
     const startText = findField(text, [inLabel]);
     const endText = findField(text, [outLabel]);
     const startDate = parseDate(startText), endDate = parseDate(endText);
-    if (!startDate || !endDate || endDate <= startDate) return null;
+    if (!startDate || !endDate || endDate <= startDate || dateISO(endDate) < dateISO(new Date())) return null;
     const hotel = findField(text, ['název hotelu','hotel name','hotel(?! address| confirmation| reservation)','ubytování','property name','accommodation']);
     const city = findField(text, ['město','city','destinace','destination']);
     const address = findField(text, ['adresa hotelu','adresa','hotel address','address']);
     if (!hotel && !city && !address) return null;
     const stay = { id: newId(), hotel, city, address, start: dateISO(startDate), end: dateISO(endDate) };
-    const signature = `${hotel.toLocaleLowerCase()}|${city.toLocaleLowerCase()}|${stay.start}|${stay.end}`;
-    if (state.reservations.some(item => item.signature === signature)) return { duplicate: true };
+    const signature = bookingSignature(stay);
+    if (state.dismissedBookings?.includes(signature) ||
+        state.reservations.some(item => bookingSignature(item) === signature) ||
+        state.trips.some(trip => trip.bookingSignature === signature ||
+          ((hotel || address) && trip.hotel === hotel && trip.address === address &&
+            trip.start === stay.start && trip.end === stay.end))) return { duplicate: true };
     stay.signature = signature;
     return stay;
   }
@@ -201,12 +421,14 @@
     confirmDialog.showModal();
   }
   function makeTripFromStay(stay) {
-    const destination = stay.city || stay.address || stay.hotel;
-    const trip = { id: newId(), name: stay.hotel || `Cesta do ${destination}`, destination, type: 'Dovolená', start: stay.start, end: stay.end, transport: 'Auto', people: 1, items: starterItems(dayCount(stay.start, stay.end), 'Dovolená'), created: Date.now(), hotel: stay.hotel, address: stay.address };
-    state.trips.push(trip);
-    state.reservations = state.reservations.filter(item => item.id !== stay.id);
-    save(); confirmDialog.close(); navTo(`trip-${trip.id}`); showToast('Cesta vytvořena. Balicí seznam je připravený.');
+    const destination = stay.city || stay.hotel || stay.address;
+    addTrip({
+      name: stay.hotel || `Cesta do ${destination}`, destination, address: stay.address,
+      start: stay.start, end: stay.end, type: 'Dovolená', transport: 'Auto',
+      adults: 1, children: 0, people: 1, baggage: 'Odbavený kufr'
+    }, stay);
   }
+
   document.addEventListener('click', event => {
     const viewButton = event.target.closest('[data-view]');
     if (viewButton) { event.preventDefault(); navTo(viewButton.dataset.view); return; }
@@ -216,12 +438,36 @@
       case 'new-trip': openTripForm(); break;
       case 'new-stay': $('#stayForm').reset(); stayDialog.showModal(); break;
       case 'open-trip': navTo(`trip-${action.dataset.id}`); break;
+      case 'edit-trip': {
+        const trip = state.trips.find(entry => entry.id === action.dataset.id);
+        if (trip) openTripForm({ trip });
+        break;
+      }
+      case 'edit-stay':
+        confirmDialog.close();
+        if (pendingStay) openTripForm({ stay: pendingStay });
+        break;
       case 'confirm-stay': confirmStay(action.dataset.id); break;
-      case 'dismiss-stay': state.reservations = state.reservations.filter(item => item.id !== action.dataset.id); save(); render(); showToast('Návrh rezervace byl skryt.'); break;
+      case 'dismiss-stay': {
+        const stay = state.reservations.find(item => item.id === action.dataset.id);
+        if (!stay) break;
+        state.dismissedBookings ??= [];
+        state.dismissedBookings.push(bookingSignature(stay));
+        state.reservations = state.reservations.filter(item => item.id !== stay.id);
+        save();
+        render();
+        showToast('Návrh rezervace byl skryt.');
+        break;
+      }
       case 'delete-item': { const trip = state.trips.find(item => `trip-${item.id}` === currentView); if (trip) { trip.items = trip.items.filter(item => item.id !== action.dataset.id); save(); render(); } break; }
     }
   });
   document.addEventListener('change', event => {
+    if (event.target.matches('#tripForm [name="start"]')) {
+      const endField = $('#tripForm [name="end"]');
+      endField.min = event.target.value;
+      if (endField.value < endField.min) endField.value = endField.min;
+    }
     if (event.target.matches('[data-item]')) {
       const trip = state.trips.find(item => item.id === currentView.slice(5)) || activeTrip();
       const item = trip?.items.find(entry => entry.id === event.target.dataset.item);
@@ -229,12 +475,12 @@
     }
   });
   document.addEventListener('submit', event => {
-    if (event.target.id === 'tripForm') { event.preventDefault(); createTrip(event.target); }
+    if (event.target.id === 'tripForm') { event.preventDefault(); writeTrip(event.target); }
     if (event.target.id === 'stayForm') {
       event.preventDefault();
       const parsed = parseStay(new FormData(event.target).get('message').trim());
       if (!parsed) { showToast('Nenašli jsme platný pobyt. Zkontrolujte hotel a oba termíny včetně roku.'); return; }
-      if (parsed.duplicate) { showToast('Tento pobyt už máte v návrzích.'); return; }
+      if (parsed.duplicate) { showToast('Tento pobyt už máte v návrzích nebo cestách.'); return; }
       state.reservations.unshift(parsed); save(); stayDialog.close(); navTo('inbox'); showToast('Pobyt připravený ke kontrole.');
     }
     if (event.target.id === 'confirmForm') { event.preventDefault(); if (pendingStay) makeTripFromStay(pendingStay); }
