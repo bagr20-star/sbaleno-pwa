@@ -229,3 +229,16 @@ dialog h1 { font-size:29px }
 #editBag input:checked + span { text-decoration:none; color:var(--navy) }
 #itinerary label:has(.allowance) { display:flex; align-items:center; gap:10px }
 @media (max-width:380px) { .flight { grid-template-columns:minmax(0,1fr) } }
+
+.tag-button { display:block; font-weight:600 }
+#tagPreview { width:100%; display:block; border-radius:5px }
+.tag-option { display:flex; align-items:center; gap:10px; min-height:40px; color:var(--navy) }
+#tagForm .modal-actions { display:flex }
+#tagPrint { display:none }
+@media print {
+  @page { size:A4; margin:0 }
+  body:has(#tagPrint) { overflow:visible; background:white }
+  body:has(#tagPrint) > :not(#tagPrint), dialog::backdrop { display:none !important }
+  #tagPrint { display:grid; grid-template-columns:85mm 85mm; gap:8mm; padding:21.5mm 16mm 0 }
+  #tagPrint canvas { width:85mm; height:55mm }
+}

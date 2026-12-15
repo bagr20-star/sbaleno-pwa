@@ -1,5 +1,5 @@
 const CACHE_PREFIX = `sbaleno:${self.registration.scope}:`;
-const CACHE = CACHE_PREFIX + 'v5';
+const CACHE = CACHE_PREFIX + 'v6';
 const CORE = [
   './index.html', './styles.css', './travel.js', './app.js', './share-config.js', './manifest.webmanifest',
   './icon.svg', './apple-touch-icon.png'

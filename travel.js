@@ -240,16 +240,176 @@ function travelTools({ $, $$, esc, sheet, button, save, render, showToast, newId
       }
     }
   }
+  // Render once at 12 pixels/mm so preview, print and PDF have identical line breaks.
+  function drawTag(canvas, data) {
+    canvas.width = 1020;
+    canvas.height = 660;
+    const c = canvas.getContext('2d');
+    c.fillStyle = 'white';
+    c.fillRect(0,0,1020,660);
+    c.strokeStyle = '#172d50';
+    c.lineWidth = 3;
+    c.strokeRect(2,2,1016,656);
+    c.fillStyle = '#123d82';
+    c.fillRect(0,0,1020,65);
+    c.textBaseline = 'top';
+    let valid = true;
+    function text(value,y,size,weight=500,color='#142745',rows=1,width=928,x=46) {
+      if (!value) return;
+      for (let font=size; font>=24; font--) {
+        c.font = weight+' '+font+'px Arial, sans-serif';
+        const lines = [''];
+        for (const word of value.trim().split(/\s+/)) {
+          const line = (lines.at(-1)+' '+word).trim();
+          if (c.measureText(line).width <= width) lines[lines.length-1] = line;
+          else lines.push(word);
+        }
+        if (lines.length > rows || lines.some(l=>c.measureText(l).width>width)) continue;
+        c.fillStyle = color;
+        lines.forEach((line,i)=>c.fillText(line,x,y+i*(font+4)));
+        return;
+      }
+      valid = false;
+      c.fillStyle = '#ab2020';
+      c.fillText('Zkraťte text',x,y);
+    }
+    text('LUGGAGE TAG',17,31,700,'white');
+    text(data.dates,18,29,700,'white',1,620,361);
+    text('DESTINATION',83,24,700,'#225793');
+    text(data.destination.toUpperCase(),114,48,800);
+    text(data.hotel,174,32,500,'#142745',3);
+    c.fillStyle = '#bac8da';
+    c.fillRect(46,296,928,2);
+    text('OWNER  /  CONTACT',315,24,700,'#225793');
+    text(data.traveler || '—',349,40,700);
+    text([data.phone,data.email].filter(Boolean).join('   •   '),401,32,500,'#142745',2);
+    if (data.include) {
+      text('HOME ADDRESS',493,24,700,'#225793');
+      text(data.home,527,32,500,'#142745',3);
+    } else {
+      text('If found, please contact the owner.',550,31,500,'#225793');
+    }
+    return valid;
+  }
+
+  // One JPEG resource is reused for every copy on a single A4 page.
+  function tagPDF(canvas,copies) {
+    const jpeg = atob(canvas.toDataURL('image/jpeg',0.98).split(',')[1]);
+    const pt = mm => (mm*72/25.4).toFixed(4);
+    let commands = '';
+    for (let i=0; i<copies; i++) {
+      commands += `q ${pt(85)} 0 0 ${pt(55)} ${pt(16+93*(i%2))} ${pt(220.5-63*Math.floor(i/2))} cm /Tag Do Q\n`;
+    }
+    const objects = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pt(210)} ${pt(297)}] /Resources << /XObject << /Tag 4 0 R >> >> /Contents 5 0 R >>`,
+      `<< /Type /XObject /Subtype /Image /Width 1020 /Height 660 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n${jpeg}\nendstream`,
+      `<< /Length ${commands.length} >>\nstream\n${commands}endstream`
+    ];
+    let pdf = '%PDF-1.4\n%\xff\xff\xff\xff\n';
+    let table = 'xref\n0 6\n0000000000 65535 f \n';
+    objects.forEach((object,i)=>{
+      table += String(pdf.length).padStart(10,'0')+' 00000 n \n';
+      pdf += (i+1)+' 0 obj\n'+object+'\nendobj\n';
+    });
+    pdf += table+'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+pdf.length+'\n%%EOF';
+    return new Blob([Uint8Array.from(pdf,ch=>ch.charCodeAt(0))],{type:'application/pdf'});
+  }
+
+  function luggageTag(trip,id) {
+    const bag = trip.bags?.find(b=>b.id===id);
+    const target = bag || trip;
+    const saved = target.tag || {};
+    const format = d => new Date(d+'T12:00').toLocaleDateString('en-GB',
+      {day:'numeric',month:'short',year:'numeric'}).toUpperCase();
+    const days = dayCount(trip.start,trip.end);
+    const dates = format(trip.start)+' – '+format(trip.end)+' · '+days+(days===1?' DAY':' DAYS');
+    const hotel = [...new Set([trip.hotel,trip.address].filter(Boolean))].join(', ');
+    sheet('Visačka na kufr',`<form id="tagForm">
+      <canvas aria-label="Náhled visačky" id="tagPreview"></canvas>
+      <small>${esc(bag?.name || trip.name)} · 85 × 55 mm · ${dates}</small>
+      ${field('Cílová destinace','destination',saved.destination || trip.destination,'text','required')}
+      <label>Hotel a adresa v cíli<textarea name="hotel" rows="2">${esc(saved.hotel ?? hotel)}</textarea></label>
+      ${field('Jméno a příjmení','traveler',saved.traveler || bag?.owner,'text','required autocomplete="name"')}
+      ${field('Telefon','phone',saved.phone,'tel','autocomplete="tel"')}
+      ${field('E-mail','email',saved.email,'email','autocomplete="email"')}
+      <label class="tag-option"><input type="checkbox" name="include">Uvést domácí adresu na visačce</label>
+      <label hidden id="homeLabel">Domácí adresa včetně země<textarea rows="3" name="home" autocomplete="street-address">${esc(saved.home)}</textarea></label>
+      <label class="tag-option"><input type="checkbox" name="remember" ${target.tag?'checked':''}>Zapamatovat údaje po stažení nebo tisku na tomto zařízení</label>
+      <small>Údaje z visačky se nesdílejí se spoluautory seznamu. Domácí adresu na vytištěné visačce uvidí i ostatní.</small>
+      ${field('Počet kopií na A4','copies',2,'number','min="1" max="8" required')}
+      <small>Pro přesný rozměr nastavte při tisku měřítko 100 %.</small>
+      <p role="status" class="danger"></p>
+      <div class="modal-actions"><button class="primary" value="pdf">Stáhnout PDF</button><button value="print">Tisknout</button></div>
+      ${button('bags','‹ Zpět na zavazadla',trip.id)}
+    </form>`);
+    const form = $('#tagForm');
+    const canvas = $('#tagPreview');
+    const f = form.elements;
+    function preview() {
+      $('#homeLabel').hidden = !f.include.checked;
+      f.home.required = f.include.checked;
+      const data = {dates,include:f.include.checked};
+      for (const key of ['destination','hotel','traveler','phone','email','home']) data[key] = f[key].value.trim();
+      const ok = drawTag(canvas,data);
+      $('p',form).textContent = ok ? '' : 'Text se nevejde. Zkraťte údaj označený v náhledu.';
+      return ok ? data : null;
+    }
+    form.oninput = preview;
+    preview();
+    form.onsubmit = event => {
+      event.preventDefault();
+      const data = preview();
+      if (!data) return;
+      for (const key of ['destination','traveler',...(data.include?['home']:[])]) {
+        if (!data[key]) { f[key].value=''; f[key].reportValidity(); return; }
+      }
+      if (f.remember.checked) {
+        target.tag = {traveler:data.traveler,phone:data.phone,email:data.email};
+        if (data.home && (data.include || saved.home)) target.tag.home = data.home;
+        if (data.destination !== trip.destination) target.tag.destination = data.destination;
+        if (data.hotel !== hotel) target.tag.hotel = data.hotel;
+      } else delete target.tag;
+      save();
+      const copies = Number(f.copies.value);
+      if (event.submitter?.value === 'print') {
+        $('#tagPrint')?.remove();
+        const page = document.createElement('div');
+        page.id = 'tagPrint';
+        for (let i=0; i<copies; i++) {
+          const copy = canvas.cloneNode();
+          copy.removeAttribute('id');
+          copy.getContext('2d').drawImage(canvas,0,0);
+          page.append(copy);
+        }
+        document.body.append(page);
+        window.addEventListener('afterprint',()=>page.remove(),{once:true});
+        $('#sheet').addEventListener('close',()=>page.remove(),{once:true});
+        window.print();
+      } else {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(tagPDF(canvas,copies));
+        link.download = 'Sbaleno-visacky.pdf';
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+      }
+    };
+  }
+
   function bagList(trip) {
     ensureBags(trip);
-    sheet('Zavazadla',trip.bags.map(b => {
+    sheet('Zavazadla',(trip.bags.length ? '' : button('tag','Vytvořit visačku')) + trip.bags.map(b => {
       const items = trip.items.filter(i => i.bag === b.name);
       const delta = Math.round((b.limit-b.weight)*100)/100;
       return `<section><h3>${esc(b.name)}</h3><small>${esc(b.kind)} · ${esc(b.owner || 'Společné')}</small>
         <p>${b.weight} kg${b.limit ? ' / '+b.limit+' kg' : ''} ${esc(b.size)}</p>
         ${b.limit ? `<strong class="${delta < 0 ? 'danger' : ''}">${delta < 0 ? 'Přes limit o '+(-delta) : 'Zbývá '+delta} kg</strong>` : ''}
         <p>Sbaleno ${items.filter(i => i.done).length} z ${items.length}</p>
-        ${button('bag-edit','Upravit a přiřadit položky',b.id)}</section>`;
+        ${button('bag-edit','Upravit a přiřadit položky',b.id)}
+        ${button('tag','Vytvořit visačku',b.id,'tag-button')}</section>`;
     }).join('') + button('bag-add','＋ Přidat zavazadlo','','primary'));
   }
   function bagEdit(trip,id) {
@@ -374,6 +534,7 @@ function travelTools({ $, $$, esc, sheet, button, save, render, showToast, newId
     switch (key) {
       case 'ticket': ticket(trip); break;
       case 'edit-flights': flightEditor(trip,{flights:trip.flights,bags:[]},true); break;
+      case 'tag': luggageTag(trip,id); break;
       case 'bags': bagList(trip); break;
       case 'bag-add': bagEdit(trip); break;
       case 'bag-edit': bagEdit(trip,id); break;
