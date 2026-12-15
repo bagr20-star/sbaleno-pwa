@@ -1,20 +1,25 @@
 (() => {
   'use strict';
   const STORE = 'sbaleno-pwa-data-v1';
-  const glyph = { 'Letadlo': '✈', 'Auto': '⌁', 'Vlak': '▰', 'Autobus': '▰' };
+
   let state = readState();
   let currentView = 'home';
   let pendingStay = null;
   let editingTrip = null;
   let formStay = null;
+  let formTicket = null;
   let toastTimer;
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+  const travel = travelTools({ $, $$, esc, sheet, button, save, render, showToast, newId,
+    parseDate, dateISO, dayCount, folded, updateChecklist, openTripForm });
   const main = $('#main');
   const tripDialog = $('#tripDialog');
   const stayDialog = $('#stayDialog');
   const confirmDialog = $('#confirmDialog');
 
+  const toast = $('#toast');
+  document.addEventListener('close', () => document.body.append(toast), true);
   const shareDialog = $('#shareDialog');
   const joinDialog = $('#joinDialog');
   const shareWrites = new Set();
@@ -48,7 +53,7 @@
     if (iso) return calendarDate(+iso[1], +iso[2] - 1, +iso[3]);
     const cz = value.match(/\b(\d{1,2})\.\s*(\d{1,2})\.\s*(20\d{2})\b/);
     if (cz) return calendarDate(+cz[3], +cz[2] - 1, +cz[1]);
-    const months = { january:0,february:1,march:2,april:3,may:4,june:5,july:6,august:7,september:8,october:9,november:10,december:11,leden:0,únor:1,unor:1,březen:2,brezen:2,duben:3,květen:4,kveten:4,červen:5,cerven:5,červenec:6,cervenec:6,srpen:7,září:8,zari:8,říjen:9,rijen:9,listopad:10,prosinec:11,ledna:0,února:1,března:2,dubna:3,května:4,června:5,července:6,srpna:7,října:9,listopadu:10,prosince:11 };
+    const months = { jan:0,feb:1,mar:2,apr:3,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11,january:0,february:1,march:2,april:3,may:4,june:5,july:6,august:7,september:8,october:9,november:10,december:11,leden:0,únor:1,unor:1,březen:2,brezen:2,duben:3,květen:4,kveten:4,červen:5,cerven:5,červenec:6,cervenec:6,srpen:7,září:8,zari:8,říjen:9,rijen:9,listopad:10,prosinec:11,ledna:0,února:1,března:2,dubna:3,května:4,června:5,července:6,srpna:7,října:9,listopadu:10,prosince:11 };
     const named = value.toLocaleLowerCase('cs').match(/\b(\d{1,2})\.?\s*([a-zá-ž]+)\.?\s*(20\d{2})\b|\b([a-zá-ž]+)\s+(\d{1,2}),?\s*(20\d{2})\b/i);
     if (named) {
       const day = +(named[1] || named[5]);
@@ -91,84 +96,208 @@
     const today = dateISO(new Date());
     return state.trips.filter(trip => !trip.sharedOnly && trip.end >= today).sort((a, b) => (a.start || '').localeCompare(b.start || ''))[0] || null;
   }
-  function welcome() {
-    const hour = new Date().getHours();
-    const greeting = hour < 11 ? 'Dobré ráno' : hour < 18 ? 'Hezký den' : 'Dobrý večer';
-    return `${greeting}, cestovateli`;
+  state.templates ??= [];
+  let filter = 'all';
+  let grouping = 'category';
+  let search = '';
+  let previousTab = 'home';
+  const rooms = {
+    Pokoj: ['Nabíječky ze zásuvek', 'Věci ze skříně', 'Noční stolek a postel'],
+    Koupelna: ['Kosmetika', 'Léky', 'Ručníky a sušení plavek'],
+    'Trezor a recepce': ['Doklady a peníze', 'Klíče nebo karta pokoje', 'Účet a potvrzení'],
+    'Lednice a balkon': ['Jídlo a pití', 'Sušící se oblečení', 'Dětské hračky']
+  };
+  const symbols = {
+    mail: 'M2 5h20v14H2z M2 6l10 8L22 6',
+    plus: 'M5 12h14M12 5v14',
+    map: 'M2 5l7-3 6 3 7-3v17l-7 3-6-3-7 3z M9 2v17 M15 5v17',
+    home: 'M9 5l2 6 6 2-6 2-2 7-2-7-6-2 6-2z M18 1v7m-3-3h6 M20 15v6m-3-3h6',
+    trips: 'M5 6h14v14H5z M9 6V2h6v4 M9 10v6m6-6v6M8 20v2m8-2v2',
+    lists: 'M9 4H5v18h14V4h-4 M9 2h6v4H9z M8 11h1m3 0h4m-8 5h1m3 0h4',
+    calendar: 'M3 5h18v16H3z M3 10h18M8 2v5m8-5v5M7 15l3 3 6-6',
+    wallet: 'M21 7H3v13h18zM3 7l15-5v5m3 5h-6v4h6',
+    back: 'M10 5l-7 7 7 7M3 12h18',
+    bed: 'M2 20V5m20 15v-7H2m0 4h20M6 9h3v4H6zm6 4V8h7q3 0 3 5',
+    share: 'M5 10v11h14V10M12 15V2m-5 5 5-5 5 5'
+  };
+  function icon(key) {
+    return `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${symbols[key]}"/></svg>`;
   }
-  function hero() {
-    return `<section class="hero"><div class="hero-copy"><span class="eyebrow">VÁŠ DALŠÍ PŘÍBĚH ČEKÁ</span><h2>Lehčí kufr. Klidnější cesta.</h2><p>Naplánujte cestu a my vám pomůžeme pohlídat, na co před odjezdem nezapomenout.</p><button class="button" data-action="new-trip">Naplánovat cestu <span>→</span></button></div><div class="hero-art" aria-hidden="true"><div class="sun"></div><span class="plane">✈</span><span class="hero-spark a">✳</span><span class="hero-spark b">✦</span><div class="hill one"></div><div class="hill two"></div></div></section>`;
+  function button(action, title, id = '', style = '') {
+    return `<button type="button" class="${style}" data-action="${action}" data-id="${esc(id)}">${title}</button>`;
   }
   function navTo(view) {
+    if (['home','trips','lists'].includes(view)) previousTab = view;
     currentView = view;
-    $$('.nav-item, .mobile-nav button').forEach(button => button.classList.toggle('active', button.dataset.view === view));
+    filter = 'all';
+    grouping = 'category';
+    search = '';
     render();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo(0, 0);
     void refreshSharedList();
   }
   function render() {
-    $('#tripCount').textContent = state.trips.length;
-    $('#inboxCount').textContent = state.reservations.length;
+    const draft = $('#addItemForm input')?.value;
+    const active = currentView === 'inbox' ? 'home' : previousTab;
+    $$('nav button').forEach(el => el.classList.toggle('active', el.dataset.view === active));
     if (currentView === 'home') renderHome();
     else if (currentView === 'trips') renderTrips();
+    else if (currentView === 'lists') renderTemplates();
     else if (currentView === 'inbox') renderInbox();
     else renderDetail(currentView.slice(5));
+    if ($('#forecast')) void travel.weather(selectedTrip());
+    if (draft && $('#addItemForm input')) $('#addItemForm input').value = draft;
+  }
+  function heading(title, action = 'new-trip') {
+    return `<div class="top">
+      <button data-view="inbox" aria-label="Rezervace">${icon('mail')}</button>
+      <button class="plus" data-action="${action}" aria-label="Přidat">${icon('plus')}</button>
+    </div><h1>${title}</h1>`;
+  }
+  function progressCard(trip) {
+    const done = trip.items.filter(item => item.done).length;
+    const pct = progress(trip);
+    const subtitle = trip.sharedOnly ? 'Společný seznam' : dateRange(trip.start, trip.end);
+    const detail = currentView === 'trip-' + trip.id;
+    const tag = detail ? 'div' : 'button';
+    return `<${tag} class="progress" ${detail ? '' : 'data-view="trip-' + trip.id + '"'}>
+      <span class="row"><span><strong>${esc(trip.destination || trip.name)}</strong>
+      <small>${esc(subtitle)}</small></span><b style="--pct:${pct}%">${pct}%</b></span>
+      <span class="row"><span>✓  ${done} hotovo</span><span>${trip.items.length - done} zbývá</span></span>
+    </${tag}>`;
+  }
+  function folded(value) {
+    return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  }
+  function critical(trip) {
+    return trip.items.filter(i => ['Doklady a peníze','Léky a zdraví'].includes(i.category) ||
+      /\bpas(?:y|u)?\b|obcansky|doklad|leten|boarding|telefon|mobil|penezen|klice|lek|medication|charger|nabije/.test(folded(i.name)));
+  }
+  function itemRow(item, editable = false) {
+    return `<div class="check-row"><label>
+      <input type="checkbox" data-item="${item.id}" ${item.done ? 'checked' : ''}>
+      <span>${esc(item.name)}${item.quantity > 1 ? ' · ' + item.quantity + '×' : ''}
+      ${item.action && !item.done ? ' · ' + esc(item.action) : ''}
+      ${editable ? '<small>' + [item.person,item.bag].filter(Boolean).map(esc).join(' · ') + '</small>' : ''}</span></label>
+      ${editable ? button('edit-item','Upravit',item.id) : ''}</div>`;
+  }
+  function departure(trip, preview = false) {
+    const items = critical(trip);
+    return `<section><div class="row"><h3>Kritické položky</h3>
+      <small>${items.filter(i => i.done).length}/${items.length}</small></div>
+      ${items.slice(0,preview ? 6 : items.length).map(i => itemRow(i)).join('')}
+      ${!items.length ? '<p>Žádné kritické položky.</p>' : ''}</section>`;
+  }
+  function shortcuts(trip) {
+    if (trip.sharedOnly) return '';
+    return `<div><h3>Rychlé akce</h3><div class="tiles">
+      ${button('departure',icon('calendar')+'Den odjezdu',trip.id)}
+      ${button('wallet',icon('wallet')+'Peněženka',trip.id)}
+      ${button('return',icon('bed')+'Návrat',trip.id)}
+    </div><div class="travel-actions">
+      ${button('ticket','＋ Letenka',trip.id)}
+      ${button('bags',icon('trips')+' Zavazadla',trip.id)}
+    </div></div><section id="forecast"></section>`;
   }
   function renderHome() {
     const trip = activeTrip();
-    const reservations = state.reservations;
-    main.innerHTML = `
-      <div class="welcome-row"><div><span class="eyebrow">${new Intl.DateTimeFormat('cs-CZ', { weekday: 'long' }).format(new Date()).toLocaleUpperCase('cs-CZ')} · VÁŠ CESTOVNÍ ASISTENT</span><h1>${welcome()}</h1><p>Vše, co potřebujete na cestu, hezky pohromadě.</p></div><button class="button primary" data-action="new-trip"><span>＋</span> Nová cesta</button></div>
-      ${trip ? '' : hero()}
-      <div class="section-heading"><h2>${trip ? 'Vaše nejbližší cesta' : 'Začněte plánovat'}</h2>${trip ? `<button class="text-link" data-view="trips">Všechny cesty →</button>` : ''}</div>
-      <div class="dashboard-grid">
-        <section>${trip ? tripCard(trip) : `<div class="empty-state"><div class="empty-icon">✧</div><h2>Zatím nemáte naplánovanou cestu</h2><p>Vytvořte si první cestu a připravte si balicí seznam na míru.</p><button class="button primary" data-action="new-trip">Vytvořit první cestu <span>→</span></button></div>`}
-          ${reservations.length ? `<div class="reservation-banner"><span class="mini-icon">✉</span><div><strong>Máte nový pobyt ke kontrole</strong><p>${esc(reservations[0].hotel || reservations[0].city)} · ${dateRange(reservations[0].start, reservations[0].end)}</p></div><button class="text-link" data-view="inbox">Zobrazit →</button></div>` : ''}
-        </section>
-        <div class="side-stack">
-          <article class="mini-card"><div class="mini-card-head"><span class="mini-icon">✦</span></div><h3>Rezervace ubytování</h3><p>Vložte text potvrzení. Sbaleno najde hotel a termín pobytu.</p><button class="text-link" data-action="new-stay">Přidat rezervaci →</button></article>
-          <article class="mini-card"><div class="mini-card-head"><span class="mini-icon lav">◷</span></div><h3>Vaše data zůstávají u vás</h3><p>Vlastní cesty fungují offline. Společný seznam se aktualizuje přes internet.</p></article>
-        </div>
-      </div>
-      ${trip ? `<div class="section-heading"><h2>Co ještě přibalit?</h2><button class="text-link" data-action="open-trip" data-id="${trip.id}">Otevřít seznam →</button></div><div class="trip-card"><div class="trip-kicker"><span class="dot"></span> BALICÍ SEZNAM</div><div class="checklist-preview">${(trip.items || []).filter(item => !item.done).slice(0, 4).map(item => `<div class="check-row"><input type="checkbox" id="item-${item.id}" data-item="${item.id}" aria-label="Označit ${esc(item.name)} jako sbaleno"><label for="item-${item.id}">${esc(item.name)}${item.quantity > 1 ? ` · ${item.quantity}×` : ""}${item.action && !item.done ? ` · ${esc(item.action)}` : ""}</label></div>`).join('') || '<p class="muted">Všechno máte sbaleno. Výborně!</p>'}</div></div>` : ''}`;
-  }
-  function tripCard(trip) {
-    const pct = progress(trip);
-    return `<article class="trip-card"><div class="trip-card-top"><div><div class="trip-kicker"><span class="dot"></span>${remaining(trip)}</div><h3>${esc(trip.name)}</h3><div class="trip-destination">${esc(trip.destination)} · ${esc(trip.type)}</div></div><span class="trip-symbol">${glyph[trip.transport] || '✦'}</span></div><div class="trip-dates">▦ ${dateRange(trip.start, trip.end)} <span>·</span> ${dayCount(trip.start, trip.end)} dní</div><div class="trip-progress"><div class="progress-meta"><span>Balicí seznam</span><span>${pct} % hotovo</span></div><div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div></div><div class="trip-footer"><div class="face-pile"><span class="face">J</span><span class="face">${trip.people || 1}</span></div><button class="button" data-action="open-trip" data-id="${trip.id}">Otevřít cestu <span>→</span></button></div></article>`;
+    const stay = state.reservations[0];
+    main.innerHTML = heading('Sbaleno 4') + `
+      <div class="row intro"><div><h2>Váš cestovní asistent</h2>
+      <p>Jedno místo pro balení, lety, úkoly i návrat.</p></div><span class="plane">✈︎</span></div>`;
+    if (stay) main.innerHTML += `<section class="booking">
+      <div class="row"><strong>Pobyt z e-mailu</strong>${button('dismiss-stay','Skrýt',stay.id)}</div>
+      <h2>${esc(stay.hotel || stay.city || stay.address)}</h2>
+      <p>${[stay.city,stay.address].filter(Boolean).map(esc).join(' · ')}</p>
+      <strong>${dateRange(stay.start,stay.end)}</strong>
+      <small>Dovolená · 1 osoba · auto</small>
+      ${button('quick-stay','Vytvořit cestu',stay.id,'primary')}
+      ${button('review-stay','Upravit před uložením',stay.id)}</section>`;
+    if (!trip) {
+      if (!stay) main.innerHTML += `<section class="empty">${icon('map')}<h2>Začněte novou cestu</h2>
+        <p>Načtěte letenku, vložte potvrzení pobytu nebo zadejte cestu ručně.</p>
+        ${button('new-trip','＋ Přidat cestu','','primary')}</section>`;
+      const guest = state.trips.find(t => t.sharedOnly);
+      if (guest) main.innerHTML += progressCard(guest);
+      return;
+    }
+    const today = dateISO(new Date());
+    const phase = today === trip.start ? ['Dnes odjíždíte','Zkontrolujte kritické položky','departure']
+      : today === trip.end ? ['Dnes se vracíte','Zkontrolujte hotelový pokoj','return']
+      : today > trip.start ? ['Jste na cestě','Hotel a itinerář','wallet']
+      : ['Příprava cesty',remaining(trip),'open-trip'];
+    main.innerHTML += button(phase[2], icon('calendar') + `<span>${phase[0]}<small>${phase[1]}</small></span>›`,trip.id,'choice') +
+      progressCard(trip) + shortcuts(trip) + departure(trip,true);
   }
   function renderTrips() {
-    const trips = [...state.trips].sort((a, b) => (a.start || '').localeCompare(b.start || ''));
-    main.innerHTML = `<div class="page-head"><div><span class="eyebrow">VAŠE PLÁNY A ZÁŽITKY</span><h1>Moje cesty</h1><p>${trips.length ? `Máte naplánováno ${trips.length} ${trips.length === 1 ? 'cestu' : 'cest'}.` : 'Vaše cesty a jejich balicí seznamy.'}</p></div><button class="button primary" data-action="new-trip">＋ Nová cesta</button></div>${trips.length ? `<div class="trip-list">${trips.map(trip => `<article class="simple-trip"><span class="trip-symbol">${glyph[trip.transport] || '✦'}</span><div><h3>${esc(trip.name)}</h3><p>${trip.sharedOnly ? "Společný seznam" : esc(trip.destination) + " · " + dateRange(trip.start, trip.end)} · ${progress(trip)} % sbaleno</p></div><button class="button" data-action="open-trip" data-id="${trip.id}">Otevřít →</button></article>`).join('')}</div>` : `<div class="empty-state"><div class="empty-icon">⌁</div><h2>Vaše další cesta začíná tady</h2><p>Přidejte termín a destinaci. Balicí seznam připravíme za vás.</p><button class="button primary" data-action="new-trip">Naplánovat cestu <span>→</span></button></div>`}`;
+    const sorted = [...state.trips].sort((a,b) => (a.start || '').localeCompare(b.start || ''));
+    const today = dateISO(new Date());
+    const upcoming = sorted.filter(t => t.end >= today);
+    const past = sorted.filter(t => t.end < today).reverse();
+    const compact = (label, trips) => trips.length ? `<div><h3>${label}</h3>
+      ${trips.map(t => button('open-trip',icon('trips') +
+        `<span>${esc(t.name)}<small>${t.sharedOnly ? 'Společný seznam' : dateRange(t.start,t.end)} · ${progress(t)} %</small></span>›`, t.id, 'choice')).join('')}</div>` : '';
+    main.innerHTML = heading('Sbaleno') +
+      (upcoming.length ? '<h3>Nejbližší cesta</h3>' + progressCard(upcoming[0]) : '') +
+      compact('Další cesty',upcoming.slice(1)) + compact('Sdílené seznamy',sorted.filter(t => t.sharedOnly)) +
+      compact('Minulé cesty',past) +
+      (sorted.length ? '' : button('new-trip','Vytvořit první cestu','','primary'));
+  }
+  function renderTemplates() {
+    main.innerHTML = heading('Moje seznamy','template') + (state.templates.length ?
+      state.templates.map(t => `<section><h2>${esc(t.name)}</h2><p>${t.items.length} ${t.items.length === 1 ? 'položka' : t.items.length < 5 ? 'položky' : 'položek'}</p>
+        <div class="row">${button('template','Upravit',t.id)}${button('use','Použít pro cestu',t.id)}</div></section>`).join('') :
+      `<section class="empty">${icon('lists')}<h2>Žádné vlastní seznamy</h2>
+      <p>Vytvořte si seznam pro opakované služební cesty, lyžování nebo rodinnou dovolenou.</p>
+      ${button('template','Vytvořit seznam','','primary')}</section>`);
   }
   function renderInbox() {
-    main.innerHTML = `<div class="page-head"><div><span class="eyebrow">POTVRZENÍ Z E-MAILU</span><h1>Rezervace</h1><p>Zkontrolujte rozpoznaný pobyt a vytvořte si cestu.</p></div><button class="button primary" data-action="new-stay">＋ Vložit potvrzení</button></div>${state.reservations.length ? state.reservations.map(stay => `<article class="reservation-card"><span class="mini-icon">⌂</span><div><h3>${esc(stay.hotel || stay.city || 'Ubytování')}</h3><p>${[stay.city, stay.address].filter(Boolean).map(esc).join(' · ')} · ${dateRange(stay.start, stay.end)}</p></div><button class="button" data-action="confirm-stay" data-id="${stay.id}">Zkontrolovat →</button><button class="text-link" aria-label="Skrýt rezervaci" data-action="dismiss-stay" data-id="${stay.id}">Skrýt</button></article>`).join('') : `<div class="empty-state"><div class="empty-icon">✉</div><h2>Čekáme na první potvrzení</h2><p>Vložte text e-mailu s rezervací a my připravíme návrh cesty.</p><button class="button primary" data-action="new-stay">Vložit potvrzení <span>→</span></button></div>`}<div class="reservation-info"><strong>Gmail a Apple Mail</strong><br>Tato webová verze zatím neumí číst schránku přímo. Otevřete potvrzení, zkopírujte jeho text a vložte ho sem. Rozpoznané údaje zůstanou v tomto zařízení.</div>`;
+    main.innerHTML = `<button data-view="home">‹ Dnes</button><h1>Ubytování z e-mailu</h1>
+      ${button('new-stay','Vložit potvrzení','','primary')}
+      ${state.reservations.map(t => `<section><h2>${esc(t.hotel || t.city || t.address)}</h2>
+        <p>${dateRange(t.start,t.end)}</p><div class="row">${button('dismiss-stay','Skrýt',t.id)}
+        ${button('confirm-stay','Zkontrolovat',t.id)}</div></section>`).join('')}
+      <p>Zkopírujte text potvrzení z e-mailu včetně data příjezdu a odjezdu s rokem.</p>`;
   }
   function renderDetail(id) {
-    const trip = state.trips.find(item => item.id === id);
-    if (!trip) { navTo('trips'); return; }
-    const items = trip.items || [];
-    const categories = [...new Set(items.map(item => item.category || 'Na cestu'))];
-    const actions = trip.sharedOnly ? '' : `
-      <button class="button" data-action="edit-trip" data-id="${trip.id}">Upravit cestu</button>
-      <button class="button" data-action="share-trip" data-id="${trip.id}">Sdílet seznam</button>`;
-    const tripDetails = trip.sharedOnly ? '' : `
-      <p>${esc(trip.destination)} · ${dateRange(trip.start, trip.end)}</p>
-      ${trip.hotel || trip.address ? `<p>${[trip.hotel, trip.address].filter(Boolean).map(esc).join(' · ')}</p>` : ''}
-      <div class="detail-stats">
-        <div class="detail-stat"><strong>${dayCount(trip.start, trip.end)} dní</strong><small>Délka cesty</small></div>
-        <div class="detail-stat"><strong>${trip.people || 1}</strong><small>Cestující</small></div>
-        <div class="detail-stat"><strong>${progress(trip)} %</strong><small>Sbaleno</small></div>
-      </div>`;
-    const syncStatus = navigator.onLine ? 'Společný seznam · synchronizuje se' : 'Poslední uložená verze · offline';
-    main.innerHTML = `
-      <div class="detail-top"><button class="back-button" data-view="trips" aria-label="Zpět na cesty">←</button>${actions}</div>
-      <section class="detail-hero">
-        <span class="eyebrow">${trip.sharedOnly ? 'SDÍLENÝ SEZNAM' : remaining(trip).toUpperCase()}</span>
-        <h1>${esc(trip.name)}</h1>${tripDetails}
-        ${trip.sharing && !trip.sharing.pending ? `<p id="sharedStatus" role="status">${syncStatus}</p>` : ''}
-      </section>
-      <section class="checklist"><div class="checklist-head"><h2>Balicí seznam</h2><span>${items.filter(item => item.done).length} z ${items.length} hotovo</span></div>${categories.map(category => `<div class="category-label">${esc(category)}</div>${items.filter(item => item.category === category).map(item => `<div class="check-row ${item.done ? 'done' : ''}"><input type="checkbox" id="item-${item.id}" data-item="${item.id}" ${item.done ? 'checked' : ''} aria-label="${item.done ? 'Odebrat sbalení' : 'Označit jako sbaleno'}"><label for="item-${item.id}">${esc(item.name)}${item.quantity > 1 ? ` · ${item.quantity}×` : ""}${item.action && !item.done ? ` · ${esc(item.action)}` : ""}</label><button class="more-button" data-action="delete-item" data-id="${item.id}" aria-label="Odebrat položku">×</button></div>`).join('')}`).join('')}<form class="add-item-row" id="addItemForm"><input name="item" maxlength="200" placeholder="Přidat vlastní položku…" aria-label="Nová položka seznamu" required><button class="button" type="submit">＋ Přidat</button></form></section>`;
+    const trip = state.trips.find(t => t.id === id);
+    if (!trip) return navTo('trips');
+    main.innerHTML = `<div class="row"><button data-view="${previousTab}">‹ Zpět</button>
+      ${trip.sharedOnly ? '' : button('edit-trip','Upravit cestu',id) + button('share-trip',icon('share')+' Sdílet',id)}</div>
+      <h1>${esc(trip.name)}</h1>${progressCard(trip)}
+      ${trip.sharing && !trip.sharing.pending ? '<small id="sharedStatus" role="status">Společný seznam</small>' : ''}
+      ${shortcuts(trip)}
+      <input type="search" id="search" placeholder="Hledat v seznamu" value="${esc(search)}">
+      <div class="segments">${['Vše','Zbývá','Hotovo'].map((title,i) =>
+        button('filter',title,['all','remaining','done'][i],filter === ['all','remaining','done'][i] ? 'selected' : '')).join('')}</div>
+      <select id="group" aria-label="Seskupit podle">
+        <option value="category">Podle kategorie</option><option value="person">Podle cestujícího</option>
+        <option value="bag">Podle zavazadla</option></select>
+      <form class="row" id="addItemForm"><input name="item" maxlength="200" placeholder="Vlastní položka" required><button>Přidat</button></form>
+      <div id="sections"></div>
+      ${button('save-template','Uložit jako vlastní seznam',id)}
+      ${!trip.sharing ? button('delete-trip','Smazat cestu',id,'danger') : ''}`;
+    $('#group').value = grouping;
+    renderSections(trip);
   }
+  function renderSections(trip) {
+    const groups = new Map();
+    for (const item of trip.items) {
+      if (filter !== 'all' && item.done !== (filter === 'done')) continue;
+      if (!folded([item.name,item.category,item.person,item.bag].join(' ')).includes(folded(search))) continue;
+      const key = item[grouping] || (grouping === 'bag' ? 'Bez zavazadla' : 'Společné');
+      if (!groups.has(key)) groups.set(key,[]);
+      groups.get(key).push(itemRow(item,!trip.sharing));
+    }
+    $('#sections').innerHTML = Array.from(groups, ([name,rows]) =>
+      `<section><h3>${esc(name)}</h3>${rows.join('')}</section>`).join('') || '<p>Žádné odpovídající položky.</p>';
+    if (trip.sharing) {
+      $$('#sections .check-row').forEach(row => {
+        row.insertAdjacentHTML('beforeend',button('delete-item','Odebrat',$('input',row).dataset.item));
+      });
+    }
+  }
+
   // Rules follow the packing generator in Sbaleno for iPhone 4.1.1.
   function starterItems(days, { type, transport, baggage, adults, children }) {
     function item(name, category, quantity = 1, action = '') {
@@ -323,17 +452,22 @@
   }
   function newId() { return (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`); }
   function showToast(message) {
-    const toast = $('#toast'); toast.textContent = message; toast.classList.add('show'); clearTimeout(toastTimer);
+    ($('dialog[open]') || document.body).append(toast); toast.textContent = message; toast.classList.add('show'); clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
   }
-  function openTripForm({ trip = null, stay = null } = {}) {
+  function openTripForm({ trip = null, stay = null, ticket = null } = {}) {
     editingTrip = trip;
     formStay = stay;
+    formTicket = ticket;
     const form = $('#tripForm');
     form.reset();
+    $('#templateChoice').hidden = Boolean(trip);
+    form.elements.template.innerHTML = '<option value="">Žádný</option>' +
+      state.templates.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('');
     $('.muted', form).textContent = trip
       ? 'Rozpracovaný balicí seznam se při úpravě cesty zachová.'
       : 'Balicí seznam se při založení přizpůsobí údajům o cestě.';
+    if (ticket) $('.muted',form).textContent = 'Z letenky jsme doplnili cíl a termín. Zkontrolujte město a datum návratu.';
     $('h2', form).textContent = trip ? 'Upravit cestu' : 'Kam se chystáte?';
     $('button[type="submit"]', form).textContent = trip ? 'Uložit změny' : 'Vytvořit cestu →';
     const start = new Date();
@@ -341,14 +475,15 @@
     const end = new Date(start);
     end.setDate(end.getDate() + 6);
     const fields = form.elements;
-    fields.start.value = trip?.start || stay?.start || dateISO(start);
-    fields.end.value = trip?.end || stay?.end || dateISO(end);
+    fields.start.value = trip?.start || stay?.start || ticket?.start || dateISO(start);
+    fields.end.value = trip?.end || stay?.end || ticket?.end || dateISO(end);
     fields.end.min = fields.start.value;
     fields.name.value = trip?.name || stay?.hotel || '';
-    fields.destination.value = trip?.destination || stay?.city || stay?.hotel || stay?.address || '';
+    fields.destination.value = trip?.destination || ticket?.destination || stay?.city || stay?.hotel || stay?.address || '';
     fields.type.value = trip?.type || 'Dovolená';
     fields.transport.value = trip?.transport || (stay ? 'Auto' : 'Letadlo');
-    fields.baggage.value = trip?.baggage || 'Odbavený kufr';
+    fields.baggage.value = trip?.baggage || (ticket?.limits.length &&
+      !ticket.limits.some(b => b.kind === 'Odbavený kufr') ? 'Pouze příruční' : 'Odbavený kufr');
     const adultCount = trip?.adults || trip?.people || 1;
     fields.adults.max = Math.max(10, adultCount);
     fields.adults.value = adultCount;
@@ -369,7 +504,7 @@
     const adults = Number(values.get('adults'));
     const children = Number(values.get('children'));
     const details = {
-      name: values.get('name').trim() || `Cesta do ${destination}`,
+      name: values.get('name').trim() || destination,
       destination, start, end, adults, children, people: adults + children,
       type: values.get('type'), transport: values.get('transport'), baggage: values.get('baggage'),
       address: values.get('address').trim()
@@ -382,7 +517,7 @@
       finishTripEdit(editingTrip, details);
       return;
     }
-    addTrip(details, formStay);
+    addTrip(details, formStay, values.get("template"), formTicket);
   }
 
   async function renameSharedTrip(trip, details) {
@@ -399,6 +534,7 @@
   }
 
   function finishTripEdit(trip, details) {
+    if (trip.destination !== details.destination) delete trip.weatherCity;
     Object.assign(trip, details);
     save();
     tripDialog.close();
@@ -406,15 +542,30 @@
     showToast('Změny uloženy. Stávající balicí seznam zůstal zachován.');
   }
 
-  function addTrip(details, stay) {
+  function addTrip(details, stay, templateId, ticket = null) {
     const trip = {
       ...details, id: newId(), created: Date.now(),
       items: starterItems(dayCount(details.start, details.end), details)
     };
+    const template = state.templates.find(t => t.id === templateId);
+    for (const item of template?.items || []) {
+      if (!trip.items.some(i => folded(i.name) === folded(item.name))) {
+        trip.items.push({...item,id:newId(),done:false});
+      }
+    }
     if (stay) {
       trip.hotel = stay.hotel;
       trip.bookingSignature = bookingSignature(stay);
       state.reservations = state.reservations.filter(item => item.id !== stay.id);
+    }
+    if (ticket) {
+      trip.flights = ticket.flights;
+      travel.applyLimits(trip,ticket.limits);
+    }
+    if (!trip.bags?.length) {
+      const kind = trip.baggage === 'Pouze příruční' ? 'Příruční zavazadlo' :
+        trip.transport === 'Auto' ? 'Auto / střešní box' : 'Odbavený kufr';
+      travel.applyLimits(trip,[{kind,count:1,limit:0,size:''}]);
     }
     state.trips.push(trip);
     save();
@@ -471,7 +622,7 @@
   function makeTripFromStay(stay) {
     const destination = stay.city || stay.hotel || stay.address;
     addTrip({
-      name: stay.hotel || `Cesta do ${destination}`, destination, address: stay.address,
+      name: stay.hotel || destination, destination, address: stay.address,
       start: stay.start, end: stay.end, type: 'Dovolená', transport: 'Auto',
       adults: 1, children: 0, people: 1, baggage: 'Odbavený kufr'
     }, stay);
@@ -511,7 +662,10 @@
 
   function applySharedList(trip, list) {
     if (trip.sharing.revision >= list.revision) return false;
-    trip.items = list.items;
+    const previous = new Map((trip.items || []).map(item => [item.id, item]));
+    trip.items = list.items.map(item => ({
+      ...item, person: previous.get(item.id)?.person, bag: previous.get(item.id)?.bag
+    }));
     if (trip.sharedOnly) trip.name = list.title;
     trip.sharing.revision = list.revision;
     save();
@@ -561,7 +715,8 @@
     try {
       const list = await sharedRequest(trip.sharing, 'create', {
         invite: trip.sharing.invite, title: trip.name,
-        items: trip.items.map(item => ({ ...item, quantity: item.quantity || 1 }))
+        items: trip.items.map(({id, name, category, quantity, action, done}) =>
+          ({id, name, category, quantity: quantity || 1, action, done}))
       });
       delete trip.sharing.pending;
       applySharedList(trip, list);
@@ -650,6 +805,8 @@
   async function updateChecklist(trip, operation, payload, control) {
     const view = currentView;
     control.disabled = true;
+    const input = operation === 'add' && $('#addItemForm input');
+    if (input) input.disabled = true;
     try {
       if (trip.sharing) {
         await changeSharedList(trip, operation, payload);
@@ -660,7 +817,11 @@
         if (operation === 'toggle' && item) item.done = payload.done;
         save();
       }
-      if (currentView === view) render();
+      if (currentView === view) {
+        if (operation === 'add' && control.form?.id === 'addItemForm') $('#addItemForm').reset();
+        render();
+        if ($('#sheet').open && $('#sheet [data-item]')) sheet('Den odjezdu',departure(trip));
+      }
     } catch (error) {
       showToast(error.message);
       if (operation === 'toggle') {
@@ -668,17 +829,139 @@
       }
     } finally {
       control.disabled = false;
+      if (input) input.disabled = false;
     }
   }
+
+  function selectedTrip() {
+    return state.trips.find(t => currentView === 'trip-' + t.id) || activeTrip();
+  }
+  function sheet(title, content) {
+    const dialog = $('#sheet');
+    dialog.innerHTML = `<div class="row"><h2>${esc(title)}</h2><button data-action="close">Zavřít</button></div>${content}`;
+    if (!dialog.open) dialog.showModal();
+    dialog.scrollTop = 0;
+  }
+  function wizard() {
+    sheet('Nová cesta',`<h1>Jak chcete vytvořit cestu?</h1>
+      ${button('new-stay',icon('mail')+'<span>Ubytování z e-mailu<small>Vložit text potvrzení</small></span>›','','choice featured')}
+      ${button('ticket',icon('trips')+'<span>Nahrát letenku<small>PDF, fotografie nebo text</small></span>›','','choice')}
+      ${button('manual',icon('map')+'<span>Vytvořit cestu ručně<small>Termín, doprava a cestující</small></span>›','','choice')}
+      ${button('choose-template',icon('lists')+'<span>Použít můj seznam<small>Začít z vlastní šablony</small></span>›','','choice')}`);
+  }
+  function templateForm(template, source) {
+    const items = template?.items || source?.items || [];
+    sheet('Můj seznam',`<form id="templateForm" data-id="${template?.id || ''}">
+      <label>Název<input name="title" value="${esc(template?.name || source?.name || '')}" required></label>
+      <label>Každou položku napište na nový řádek<textarea name="lines" rows="9" required>${esc(items.map(i => i.name).join('\n'))}</textarea></label>
+      <button class="primary">Uložit seznam</button>
+      ${template ? button('remove-template','Smazat seznam',template.id,'danger') : ''}</form>`);
+    $('#templateForm').onsubmit = event => {
+      event.preventDefault();
+      const fields = event.target.elements;
+      const name = fields.title.value.trim();
+      const names = [...new Set(fields.lines.value.split('\n').map(n => n.trim()).filter(Boolean))];
+      if (!name || !names.length) return;
+      const entries = names.map(title => {
+        const original = items.find(i => i.name === title);
+        return {name:title,category:original?.category || 'Moje položky',quantity:original?.quantity || 1};
+      });
+      if (template) Object.assign(template,{name,items:entries});
+      else state.templates.unshift({id:newId(),name,items:entries});
+      save();
+      $('#sheet').close();
+      render();
+      showToast('Seznam uložen');
+    };
+  }
+  function itemEditor(trip,item) {
+    travel.ensureBags(trip);
+    sheet('Upravit položku',`<form id="itemEditor">
+      <label>Název<input name="title" maxlength="200" value="${esc(item.name)}" required></label>
+      <label>Počet<input name="quantity" type="number" min="1" max="99999" required value="${item.quantity || 1}"></label>
+      <label>Kategorie<input name="category" value="${esc(item.category)}" maxlength="80"></label>
+      <label>Cestující<input name="person" value="${esc(item.person)}" placeholder="Společné"></label>
+      <label>Zavazadlo<input list="bagNames" name="bag" value="${esc(item.bag)}" placeholder="Například modrý kufr"></label>
+      <datalist id="bagNames">${trip.bags.map(b => `<option value="${esc(b.name)}"></option>`).join('')}</datalist>
+      <button class="primary">Uložit</button>${button('delete-item','Odebrat položku',item.id,'danger')}</form>`);
+    $('#itemEditor').onsubmit = event => {
+      event.preventDefault();
+      const fields = event.target.elements;
+      if (!fields.title.value.trim()) return;
+      Object.assign(item,{name:fields.title.value.trim(),quantity:Number(fields.quantity.value),
+        category:fields.category.value.trim() || 'Ostatní',person:fields.person.value.trim(),bag:fields.bag.value.trim()});
+      save();
+      $('#sheet').close();
+      render();
+    };
+  }
+  function returnCheck(trip) {
+    trip.roomChecks ??= {};
+    sheet('Kontrola před návratem',Object.entries(rooms).map(([title,names]) =>
+      `<h3>${title}</h3>${names.map(name => `<div class="check-row"><label>
+        <input type="checkbox" data-room="${name}" ${trip.roomChecks[name] ? 'checked' : ''}><span>${name}</span></label></div>`).join('')}`).join(''));
+  }
+  function wallet(trip) {
+    sheet('Cestovní peněženka',`<h3>Ubytování</h3><p>${[trip.destination,trip.hotel,trip.address].filter(Boolean).map(esc).join(' · ')}</p>
+      <h3>${esc(trip.transport)}</h3><p>${dateRange(trip.start,trip.end)}</p>
+      ${travel.itinerary(trip)}
+      <form id="travelNotes"><label>Itinerář a poznámky<textarea name="notes" rows="6" placeholder="Číslo letu, odjezd vlaku…">${esc(trip.notes)}</textarea></label>
+      <button class="primary">Uložit</button></form>`);
+    $('#travelNotes').onsubmit = event => {
+      event.preventDefault();
+      trip.notes = event.target.elements.notes.value;
+      save();
+      $('#sheet').close();
+    };
+  }
+  document.addEventListener('input',event => {
+    if (event.target.id === 'search') {
+      search = event.target.value;
+      renderSections(selectedTrip());
+    }
+  });
 
   document.addEventListener('click', event => {
     const viewButton = event.target.closest('[data-view]');
     if (viewButton) { event.preventDefault(); navTo(viewButton.dataset.view); return; }
     const action = event.target.closest('[data-action]');
     if (!action) return;
+    const {action:key,id} = action.dataset;
+    if (travel.action(key,key === 'ticket' && !id ? null : selectedTrip(),id)) return;
     switch (action.dataset.action) {
-      case 'new-trip': openTripForm(); break;
-      case 'new-stay': $('#stayForm').reset(); stayDialog.showModal(); break;
+      case 'new-trip': wizard(); break;
+      case 'manual': $('#sheet').close(); openTripForm(); break;
+      case 'close': $('#sheet').close(); break;
+      case 'choose-template': $('#sheet').close(); navTo('lists'); break;
+      case 'template': templateForm(state.templates.find(t => t.id === action.dataset.id)); break;
+      case 'save-template': templateForm(null,selectedTrip()); break;
+      case 'remove-template':
+        if (confirm('Smazat vlastní seznam?')) {
+          state.templates = state.templates.filter(t => t.id !== action.dataset.id);
+          save();
+          $('#sheet').close();
+          render();
+        }
+        break;
+      case 'use':
+        openTripForm();
+        $('#tripForm').elements.template.value = action.dataset.id;
+        break;
+      case 'quick-stay': makeTripFromStay(state.reservations[0]); break;
+      case 'review-stay': openTripForm({stay: state.reservations[0]}); break;
+      case 'wallet': wallet(selectedTrip()); break;
+      case 'return': returnCheck(selectedTrip()); break;
+      case 'departure': sheet('Den odjezdu',departure(selectedTrip())); break;
+      case 'filter':
+        filter = action.dataset.id;
+        render();
+        break;
+      case 'edit-item': {
+        const trip = selectedTrip();
+        itemEditor(trip,trip.items.find(item => item.id === action.dataset.id));
+        break;
+      }
+      case 'new-stay': $('#sheet').close(); $('#stayForm').reset(); stayDialog.showModal(); break;
       case 'open-trip': navTo(`trip-${action.dataset.id}`); break;
       case 'share-trip': {
         const trip = state.trips.find(entry => entry.id === action.dataset.id);
@@ -706,7 +989,15 @@
         showToast('Návrh rezervace byl skryt.');
         break;
       }
+      case 'delete-trip':
+        if (confirm('Smazat tuto cestu včetně seznamu?')) {
+          state.trips = state.trips.filter(t => t.id !== action.dataset.id);
+          save();
+          navTo('trips');
+        }
+        break;
       case 'delete-item': {
+        $('#sheet').close();
         const trip = state.trips.find(entry => currentView === 'trip-' + entry.id);
         if (trip) void updateChecklist(trip, 'remove', { id: action.dataset.id }, action);
         break;
@@ -714,6 +1005,14 @@
     }
   });
   document.addEventListener('change', event => {
+    if (event.target.id === 'group') {
+      grouping = event.target.value;
+      renderSections(selectedTrip());
+    }
+    if (event.target.dataset.room) {
+      selectedTrip().roomChecks[event.target.dataset.room] = event.target.checked;
+      save();
+    }
     if (event.target.matches('#tripForm [name="start"]')) {
       const endField = $('#tripForm [name="end"]');
       endField.min = event.target.value;
@@ -773,14 +1072,8 @@
   });
   document.addEventListener('visibilitychange', refreshSharedList);
   window.setInterval(refreshSharedList, 4000);
-  let installPrompt;
-  window.addEventListener('beforeinstallprompt', event => { event.preventDefault(); installPrompt = event; $('#installBtn').hidden = false; });
-  $('#installBtn').addEventListener('click', async () => {
-    if (!installPrompt) { showToast('V Safari klepněte na Sdílet a potom Přidat na plochu.'); return; }
-    installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null;
-  });
-  const updateConnection = () => $('#connection').innerHTML = `<i></i> ${navigator.onLine ? 'Offline připraveno' : 'Pracujete offline'}`;
-  window.addEventListener('online', updateConnection); window.addEventListener('offline', updateConnection); updateConnection();
+  $('nav').innerHTML = [['home','Dnes'],['trips','Cesty'],['lists','Moje seznamy']]
+    .map(([key,title]) => `<button data-view="${key}">${icon(key)}${title}</button>`).join('');
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js').catch(() => {});
   render();
   invitation();

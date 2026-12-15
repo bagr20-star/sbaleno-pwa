@@ -1,7 +1,7 @@
 const CACHE_PREFIX = `sbaleno:${self.registration.scope}:`;
-const CACHE = CACHE_PREFIX + 'v3';
+const CACHE = CACHE_PREFIX + 'v5';
 const CORE = [
-  './index.html', './styles.css', './app.js', './share-config.js', './manifest.webmanifest',
+  './index.html', './styles.css', './travel.js', './app.js', './share-config.js', './manifest.webmanifest',
   './icon.svg', './apple-touch-icon.png'
 ].map(path => new URL(path, self.registration.scope).href);
 
@@ -31,6 +31,17 @@ self.addEventListener('fetch', event => {
   const home = new URL('./index.html', scope).href;
   const isHome = request.mode === 'navigate' && url.origin === scope.origin &&
     (url.pathname === scope.pathname || url.pathname === new URL(home).pathname);
+  if (url.href.startsWith(new URL('./reader/', scope).href)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE);
+      const cached = await cache.match(request);
+      if (cached) return cached;
+      const response = await fetch(request);
+      if (response.ok) await cache.put(request, response.clone()).catch(() => {});
+      return response;
+    })());
+    return;
+  }
   if (!isHome && !CORE.includes(url.href)) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
