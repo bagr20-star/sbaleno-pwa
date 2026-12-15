@@ -1,0 +1,8 @@
+PDF.js (pdfjs-dist 4.10.38), Mozilla and contributors
+https://github.com/mozilla/pdf.js
+Tesseract.js 6.0.1 and tesseract.js-core 6.0.0, Naptha and contributors
+https://github.com/naptha/tesseract.js
+https://github.com/naptha/tesseract.js-core
+Tesseract English recognition data, Tesseract contributors
+https://github.com/tesseract-ocr/tessdata
+Apache License 2.0, see LICENSE.txt and the accompanying third-party notices.
