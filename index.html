@@ -28,7 +28,7 @@
         <button class="nav-item active" data-view="home"><span class="nav-icon">⌂</span><span>Dnes</span></button>
         <button class="nav-item" data-view="trips"><span class="nav-icon">▣</span><span>Moje cesty</span><span class="nav-count" id="tripCount">0</span></button>
         <button class="nav-item" data-view="inbox"><span class="nav-icon">✉</span><span>Rezervace</span><span class="nav-count" id="inboxCount">0</span></button>
-        <div class="sidebar-bottom"><div class="tip-card"><span class="tip-icon">✦</span><strong>Vše na jednom místě</strong><p>Cesty a seznamy zůstávají uložené v tomto zařízení.</p></div><div class="profile"><span class="avatar small">J</span><span><strong>Moje Sbaleno</strong><small>Osobní prostor</small></span><button class="more-button" aria-label="Další možnosti">···</button></div></div>
+        <div class="sidebar-bottom"><div class="tip-card"><span class="tip-icon">✦</span><strong>Vše na jednom místě</strong><p>Seznam k cestě můžete sdílet s další osobou.</p></div><div class="profile"><span class="avatar small">J</span><span><strong>Moje Sbaleno</strong><small>Osobní prostor</small></span><button class="more-button" aria-label="Další možnosti">···</button></div></div>
       </aside>
       <main id="main" tabindex="-1"></main>
     </div>
@@ -40,7 +40,37 @@
     <label class="field full">Ubytování a adresa<input name="address" placeholder="Volitelné"></label></div><div class="modal-actions"><button class="button quiet close-dialog" type="button">Zrušit</button><button class="button primary" type="submit">Vytvořit cestu <span>→</span></button></div></form></dialog>
   <dialog id="stayDialog" class="modal"><form id="stayForm" method="dialog"><div class="modal-head"><div><span class="eyebrow">PŘIDAT REZERVACI</span><h2>Našli jste pobyt?</h2></div><button class="icon-button close-dialog" type="button" aria-label="Zavřít">×</button></div><p class="muted">Vložte text potvrzení. Údaje zkontrolujete před vytvořením cesty.</p><label class="field">Text e-mailu<textarea name="message" rows="6" placeholder="Hotel: Aurora&#10;Město: Praha&#10;Příjezd: 2027-06-05&#10;Odjezd: 2027-06-08"></textarea></label><div class="modal-actions"><button class="button quiet close-dialog" type="button">Zrušit</button><button class="button primary" type="submit">Rozpoznat pobyt <span>→</span></button></div></form></dialog>
   <dialog id="confirmDialog" class="modal"><form id="confirmForm" method="dialog"><div class="modal-head"><div><span class="eyebrow">PŘED ODJEZDEM</span><h2>Vytvořit cestu?</h2></div><button class="icon-button close-dialog" type="button" aria-label="Zavřít">×</button></div><div id="confirmSummary"></div><p class="muted">Vytvoříme balicí seznam pro jednu osobu a cestu autem. Termín a další údaje můžete před uložením upravit.</p><div class="modal-actions"><button class="button quiet close-dialog" type="button">Ještě ne</button><button class="button quiet" type="button" data-action="edit-stay">Upravit údaje</button><button class="button primary" type="submit">Ano, vytvořit cestu <span>→</span></button></div></form></dialog>
+  <dialog id="shareDialog" class="modal" aria-labelledby="shareTitle">
+    <div class="modal-head">
+      <h2 id="shareTitle">Sdílet balicí seznam</h2>
+      <button class="icon-button close-dialog" type="button" aria-label="Zavřít">×</button>
+    </div>
+    <p class="muted" id="shareIntro"></p>
+    <p class="muted" id="shareMessage" role="status" hidden></p>
+    <div id="invitePanel" hidden>
+      <label class="field">Odkaz pro druhou osobu
+        <input id="inviteLink" type="url" readonly>
+      </label>
+      <div class="modal-actions">
+        <button class="button quiet" id="rotateInvite" type="button">Vyměnit odkaz</button>
+        <button class="button primary" id="copyInvite" type="button">Zkopírovat pozvánku</button>
+      </div>
+    </div>
+    <button class="button primary" id="startSharing" type="button">Vytvořit pozvánku</button>
+  </dialog>
+  <dialog id="joinDialog" class="modal" aria-labelledby="joinTitle">
+    <div class="modal-head">
+      <h2 id="joinTitle">Připojit se k seznamu</h2>
+      <button class="icon-button close-dialog" type="button" aria-label="Zavřít">×</button>
+    </div>
+    <p class="muted">Po připojení najdete společný seznam v části Moje cesty.</p>
+    <p id="joinError" class="muted" role="status"></p>
+    <div class="modal-actions">
+      <button class="button primary" id="joinList" type="button">Připojit se</button>
+    </div>
+  </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="share-config.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>

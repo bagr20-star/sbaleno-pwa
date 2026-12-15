@@ -1,7 +1,7 @@
 const CACHE_PREFIX = `sbaleno:${self.registration.scope}:`;
-const CACHE = CACHE_PREFIX + 'v2';
+const CACHE = CACHE_PREFIX + 'v3';
 const CORE = [
-  './index.html', './styles.css', './app.js', './manifest.webmanifest',
+  './index.html', './styles.css', './app.js', './share-config.js', './manifest.webmanifest',
   './icon.svg', './apple-touch-icon.png'
 ].map(path => new URL(path, self.registration.scope).href);
 
@@ -34,6 +34,18 @@ self.addEventListener('fetch', event => {
   if (!isHome && !CORE.includes(url.href)) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
+    const config = new URL('./share-config.js', scope).href;
+    if (url.href === config) {
+      try {
+        const response = await fetch(request, { cache: 'no-cache' });
+        if (response.ok) {
+          await cache.put(config, response.clone());
+          return response;
+        }
+      } catch {
+        // Keep the last known configuration when offline.
+      }
+    }
     return (await cache.match(isHome ? home : request)) || fetch(request);
   })());
 });
